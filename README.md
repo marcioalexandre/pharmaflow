@@ -2,7 +2,7 @@
 
 See the [implementation roadmap](docs/ROADMAP.md) for phase tracking.
 
-The end-to-end implementation is in progress. The backend, patient tracking and staff interfaces have not yet been verified as a complete workflow; messaging reliability and stock concurrency are unverified. Demo staff access will be unauthenticated and is not production-ready. Use synthetic data only.
+The complete end-to-end workflow remains unverified. Several PostgreSQL/RabbitMQ integration scenarios, including inventory concurrency, idempotency, and outbox/inbox recovery, are marked VERIFIED in [docs/VERIFICATION.md](docs/VERIFICATION.md). The latest user-reported `WorkflowIntegrationTest` failed because the tracking snapshot returned 404; the controller was restored afterward, but that test has not yet been rerun. Staff access is unauthenticated and is not production-ready. Use synthetic data only.
 
 See [frontend design and tracking behavior](docs/FRONTEND_DESIGN.md) for the patient-first visual system, backend status mapping, accessibility, and live-update behavior.
 
@@ -12,6 +12,12 @@ See [frontend design and tracking behavior](docs/FRONTEND_DESIGN.md) for the pat
 
 ![Patient order tracking page showing a live ticket and pharmacist approval status](docs/images/patient-tracking.png)
 
+### Local interview order lookup
+
+On localhost, the Order Tracking entry also shows open tickets with ticket numbers and workflow statuses. Individual patient tracking still requires the private token or link.
+
+![Local interview order lookup showing open ticket statuses](docs/images/order-tracking-demo.png)
+
 ### Patient waiting room
 
 The waiting-room display shows called ticket numbers only. This screenshot captures the empty state because no tickets had been called when it was taken.
@@ -20,7 +26,7 @@ The waiting-room display shows called ticket numbers only. This screenshot captu
 
 ## Prerequisites and startup
 
-Install Docker with Compose. For local builds use JDK 21 and Node 20 or later. Run `docker compose up --build`; the frontend is at http://localhost:3000 and backend health at http://localhost:8080/actuator/health. PostgreSQL and RabbitMQ credentials default to local-only demo values; `.env.example` shows overrides. Existing PostgreSQL volumes retain their initialized credentials and data.
+Install Docker with Compose. For local builds use JDK 21 and Node.js 20.19+, 22.13+, or 24+. Run `docker compose up --build`; the frontend is at http://localhost:3000 and backend health at http://localhost:8080/actuator/health. PostgreSQL and RabbitMQ credentials default to local-only demo values; copy `.env.example` to `.env` to override them. Existing PostgreSQL volumes retain their initialized credentials and data.
 
 Run backend tests with `cd backend && ./gradlew test` (Windows: `gradlew.bat test`). Run the frontend lint and production build with `cd frontend && npm ci && npm run lint && npm run build`.
 
@@ -28,11 +34,11 @@ Format backend Kotlin with `cd backend && ./gradlew ktlintFormat`; verify style 
 
 The `local` profile applies the schema and demo inventory; `test` uses schema-only migrations and isolated fixtures; `prod` requires external database and broker configuration through `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, and `RABBITMQ_PASSWORD`, and excludes demo inventory. The same backend artifact runs each profile. Production deployment and authentication are out of scope.
 
-PostgreSQL-specific schema features include UUID, TIMESTAMPTZ, JSONB, sequence defaults and a partial outbox index. PostgreSQL is the only supported database. Creation stores idempotency results, stock changes and outbox records transactionally. The outbox relay, inbox consumers and workflow routing are implemented but concurrency and failure scenarios remain unverified.
+PostgreSQL-specific schema features include UUID, TIMESTAMPTZ, JSONB, sequence defaults and a partial outbox index. PostgreSQL is the only supported database. Creation stores idempotency results, stock changes and outbox records transactionally. The outbox relay, inbox consumers and workflow routing are implemented; some concurrency and failure scenarios are verified, while others remain open in the verification matrix.
 
 ## Selected stack
 
-The scaffold pins Spring Boot 4.0.0, Kotlin 2.2.21, Gradle 9.3.0, MapStruct 1.6.3, Kotest 6.0.5 and Testcontainers 1.21.3; Spring Boot manages Hibernate and Flyway versions. The frontend uses React 19.2, TypeScript 5.9, Tailwind 4.1 and Vite 6.4.6. Compose and integration tests use PostgreSQL 17.6 and RabbitMQ 4.1.4. The integration smoke test validates the mapped medication entity and schema, not yet every future persistence entity.
+The project pins Spring Boot 4.0.0, Kotlin 2.2.21, Gradle 9.3.0, MapStruct 1.6.3, Kotest 6.0.5 and Testcontainers 1.21.3; Spring Boot manages Hibernate and Flyway versions. The frontend uses React 19.2, TypeScript 5.9, Tailwind 4.1, Vite 6.4.6 and ESLint 10.16. Compose and integration tests use PostgreSQL 17.6 and RabbitMQ 4.1.4. The mapping smoke spec verifies a generated sample DTO-to-command mapping and JSON round trip; the infrastructure smoke spec validates test-profile schema startup and RabbitMQ publisher configuration. They do not verify every application mapping or the complete workflow.
 
 ## Independent development
 
@@ -62,7 +68,7 @@ Vite prints its local URL (normally http://localhost:5173). The development serv
 
 ## Architecture diagrams
 
-The following C4-style views show the implemented deployment and intended workflow. End-to-end behavior remains unverified.
+The following C4-style views show the implemented deployment and intended workflow. The full end-to-end behavior remains unverified; see the verification matrix for scenario-level results.
 
 ```mermaid
 C4Context
@@ -118,21 +124,21 @@ sequenceDiagram
     API-->>UI: Committed updates reconnect reads current state
 ```
 
-Publisher confirms, mandatory returns, the outbox relay, inbox consumers, retries and dead-letter routing are implemented; their reliability is not yet verified.
+Publisher confirms, mandatory returns, the outbox relay, inbox consumers, retries and dead-letter routing are implemented. Several failure and recovery cases are verified, but the complete reliability matrix is not; see [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 REST DTOs use immutable Kotlin data classes.
 
-The prescription creation adapter uses PostgreSQL-specific SQL for the atomic idempotency claim, sequence-backed ticket allocation and JSONB outbox and response storage. Prescription, item and history persistence uses JPA; inventory uses JPA pessimistic locks. Task-gated transition use cases and staff endpoints are implemented but have not yet been verified by the deferred automated suite.
+The prescription creation adapter uses PostgreSQL-specific SQL for the atomic idempotency claim, sequence-backed ticket allocation and JSONB outbox and response storage. Prescription, item and history persistence uses JPA; inventory uses JPA pessimistic locks. Several workflow transitions have integration coverage, but the latest full HTTP workflow run failed at patient tracking and awaits rerun after the controller fix.
 
-## Messaging operations (implementation in progress)
+## Messaging operations
 
-The outbox relay retries unpublished events with a capped delay and keeps their stable event IDs. Inspect pending events with `docker compose exec postgres psql -U pharmacy -d pharmacy -c "SELECT event_id, event_type, attempts, next_attempt_at, last_error FROM outbox_events WHERE published_at IS NULL ORDER BY created_at"`. Inspect the `pharmacy.approval.dlq`, `pharmacy.packaging.dlq`, and `pharmacy.delivery.dlq` queues using RabbitMQ management tools. After investigating and correcting the cause, replay the original message to its original exchange and routing key while preserving the original event ID and message ID; duplicates are expected and handled by the inbox. This recovery procedure and the relay's failure guarantees have not yet been tested.
+The outbox relay retries unpublished events with a capped delay and keeps stable event IDs. Inspect pending events with `docker compose exec postgres psql -U pharmacy -d pharmacy -c "SELECT event_id, event_type, attempts, next_attempt_at, last_error FROM outbox_events WHERE published_at IS NULL ORDER BY created_at"` (replace the database username if `.env` overrides the local default). Inspect queue depths with `docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged`; the RabbitMQ management UI is not exposed on the host by default. Some relay, broker outage, DLQ and replay cases have been verified in isolated tests, but no operator-facing DLQ replay tool is included. Any manual replay tooling must preserve the original event ID and message ID; duplicate delivery is expected and handled by the inbox. See [docs/VERIFICATION.md](docs/VERIFICATION.md) for tested and untested cases.
 
 Additional diagrams for the hexagonal boundary, state machine, outbox, inbox and database relationships are in [docs/ARCHITECTURE_DIAGRAMS.md](docs/ARCHITECTURE_DIAGRAMS.md). Current test results and unverified scenarios are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## API overview
 
-All staff endpoints are unauthenticated in this demonstration. Errors use user-safe Problem Detail responses. Creation requires a random UUID `Idempotency-Key`; an identical retry replays the original HTTP 201 response, and a different valid body with the same key returns HTTP 409. The response includes a private tracking token: protect it as a secret.
+All staff endpoints are unauthenticated in this demonstration. The `/track` entry page shows a local-only interview overview of open tickets using ticket number and status; this does not replace the private tracking token. Errors use user-safe Problem Detail responses. Creation requires a random UUID `Idempotency-Key`; an identical retry replays the original HTTP 201 response, and a different valid body with the same key returns HTTP 409. The response includes a private tracking token: protect it as a secret.
 
 | Method | Path | Purpose |
 |---|---|---|
