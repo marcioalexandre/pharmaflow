@@ -1,0 +1,12 @@
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/pharmacy}
+    username: ${DATABASE_USER:pharmacy}
+    password: ${DATABASE_PASSWORD:pharmacy}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:pharmacy}
+    password: ${RABBITMQ_PASSWORD:pharmacy}
+  flyway:
+    locations: classpath:db/migration,classpath:db/local

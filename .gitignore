@@ -1,0 +1,8 @@
+.env
+.idea/
+.gradle/
+build/
+node_modules/
+dist/
+
+*.tsbuildinfo
