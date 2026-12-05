@@ -115,7 +115,7 @@ sequenceDiagram
     API->>DB: Commit each valid transition
     Patient->>UI: Open private tracking link
     UI->>API: Read current state and subscribe to SSE
-    API-->>UI: Committed updates; reconnect reads current state
+    API-->>UI: Committed updates reconnect reads current state
 ```
 
 Publisher confirms, mandatory returns, the outbox relay, inbox consumers, retries and dead-letter routing are implemented; their reliability is not yet verified.
